@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>远程开机</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(1200px 600px at 50% -10%,#2a1d3f 0%,#0b0f14 60%),#0b0f14;color:#e8eef5;
+font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+display:flex;align-items:center;justify-content:center;padding:22px;min-height:100%}
+.card{width:100%;max-width:430px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+border-radius:24px;padding:24px 20px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.dot{width:10px;height:10px;border-radius:50%;background:#7a8794;flex:0 0 auto;transition:background .3s,box-shadow .3s}
+.dot.on{background:#36d399;box-shadow:0 0 0 4px rgba(54,211,153,.18)}
+.dot.off{background:#f87272;box-shadow:0 0 0 4px rgba(248,114,114,.16)}
+.dot.wait{background:#fbbd23;box-shadow:0 0 0 4px rgba(251,189,35,.16)}
+h1{font-size:19px;margin:0;font-weight:650;letter-spacing:.5px}
+.sub{font-size:12.5px;color:#8b97a6;margin:2px 0 18px}
+.status{background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.08);border-radius:16px;
+padding:14px 16px;margin-bottom:16px;font-size:14px;line-height:1.5;min-height:62px}
+.status b{font-weight:600}
+.hint{color:#8b97a6;font-size:12.5px}
+.btns{display:grid;gap:10px;margin-bottom:16px}
+button{font:inherit;font-size:15px;font-weight:600;color:#fff;border:0;border-radius:14px;padding:14px 16px;
+cursor:pointer;transition:transform .12s,opacity .2s,box-shadow .2s}
+button:active{transform:scale(.985)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.primary{background:linear-gradient(135deg,#6d5efc 0%,#3f8cff 100%);box-shadow:0 10px 26px rgba(76,110,255,.35)}
+.secondary{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.14)}
+.ghost{background:transparent;border:1px solid rgba(255,255,255,.16);color:#c7d2de;font-weight:500;font-size:14px;padding:11px}
+.row{display:flex;gap:10px}
+.row button{flex:1}
+.logbox{background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.08);border-radius:14px;
+padding:10px 12px;max-height:190px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;color:#9fb0c3}
+.logbox div{white-space:pre-wrap;word-break:break-all}
+.logbox .me{color:#7fb2ff}
+.logbox .board{color:#7ee2b8}
+.foot{margin-top:14px;font-size:11.5px;color:#6f7c8b;text-align:center;line-height:1.6}
+a{color:#8fb7ff}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="head"><span class="dot" id="dot"></span><h1>远程开机</h1></div>
+  <div class="sub">外网可用 · 指令经中转下发，不需要公网 IP</div>
+
+  <div class="status" id="statusBox"><b>状态未知</b><div class="hint">点下面按钮，板子会在 6 秒内收到</div></div>
+
+  <div class="btns">
+    <button class="primary" id="btnWake">开 机</button>
+    <div class="row">
+      <button class="secondary" id="btnStart">启动服务器</button>
+      <button class="ghost" id="btnStatus">查状态</button>
+    </div>
+  </div>
+
+  <div class="logbox" id="log"></div>
+
+  <div class="foot">电脑起来后：<a href="https://nas.u3868020.nyat.app:58975" target="_blank" rel="noopener">打开面板</a><br>板子地址 192.168.1.50:9090（仅内网）</div>
+</div>
+
+<script>
+(function () {
+  var TOPIC = 'mcwol-45e1849235b3d784';
+  var BASE = 'https://ntfy.envs.net/' + TOPIC;
+  var sinceId = '20m';
+  var dot = document.getElementById('dot');
+  var box = document.getElementById('statusBox');
+  var log = document.getElementById('log');
+  var btnWake = document.getElementById('btnWake');
+  var btnStart = document.getElementById('btnStart');
+  var btnStatus = document.getElementById('btnStatus');
+  var waitTimer = null;
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function addLog(text, who) {
+    var d = document.createElement('div');
+    var t = new Date();
+    var hh = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ':' + ('0' + t.getSeconds()).slice(-2);
+    d.className = who === 'me' ? 'me' : 'board';
+    d.innerHTML = esc(hh + '  ' + text);
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function setDot(cls) {
+    dot.className = 'dot' + (cls ? ' ' + cls : '');
+  }
+
+  function setStatus(html, hint) {
+    box.innerHTML = html + (hint ? '<div class="hint">' + esc(hint) + '</div>' : '');
+  }
+
+  function busy(on) {
+    btnWake.disabled = on;
+    btnStart.disabled = on;
+    btnStatus.disabled = on;
+  }
+
+  function publish(cmd, label) {
+    addLog('发送：' + label, 'me');
+    setDot('wait');
+    setStatus('<b>已发送指令</b>', '等板子轮询（最长约 15 秒）');
+    busy(true);
+    if (waitTimer) clearTimeout(waitTimer);
+    waitTimer = setTimeout(function () {
+      busy(false);
+      setDot('');
+      setStatus('<b>板子没有回话</b>', '可能断电或掉线，检查插座和 WiFi');
+      addLog('超时：15 秒内没有收到回执', 'board');
+    }, 15000);
+
+    fetch(BASE, { method: 'POST', body: cmd })
+      .then(function (r) {
+        if (r.status >= 400) throw new Error('HTTP ' + r.status);
+        return r.text();
+      })
+      .then(function () { setTimeout(poll, 2500); })
+      .catch(function (e) {
+        clearTimeout(waitTimer);
+        busy(false);
+        setDot('off');
+        setStatus('<b>发不出去</b>', '本机网络访问不通中转服务');
+        addLog('发送失败：' + e, 'board');
+      });
+  }
+
+  function parseMessages(text) {
+    var out = [];
+    if (!text) return out;
+    var lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line || line.charAt(0) !== '{') continue;
+      try {
+        var obj = JSON.parse(line);
+        if (obj && obj.message) out.push(obj);
+      } catch (err) { }
+    }
+    return out;
+  }
+
+  function applyBoardMessage(msg) {
+    var m = String(msg).replace(/^\s+|\s+$/g, '');
+    var ok = m.indexOf('在线') >= 0 || m.indexOf('已发出') >= 0 || m.indexOf('已开机') >= 0;
+    var bad = m.indexOf('离线') >= 0 || m.indexOf('失败') >= 0 || m.indexOf('没开') >= 0 || m.indexOf('没起来') >= 0;
+    setDot(ok ? 'on' : (bad ? 'off' : ''));
+    setStatus('<b>' + esc(m) + '</b>', '来自板子的回执');
+  }
+
+  function poll() {
+    fetch(BASE + '/json?poll=1&since=' + encodeURIComponent(sinceId), { cache: 'no-store' })
+      .then(function (r) { return r.text(); })
+      .then(function (text) {
+        var msgs = parseMessages(text);
+        if (!msgs.length) return;
+        for (var i = 0; i < msgs.length; i++) {
+          var it = msgs[i];
+          if (it.id) sinceId = it.id;
+          var body = String(it.message);
+          addLog(body, 'board');
+          // 只把板子的回执当状态（我们自己发的指令是英文短词）
+          var lower = body.replace(/^\s+|\s+$/g, '').toLowerCase();
+          if (lower !== 'on' && lower !== 'start' && lower !== 'status' && lower !== 'wake' && lower !== 'boot' && lower !== 'mc') {
+            applyBoardMessage(body);
+            if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+            busy(false);
+          }
+        }
+      })
+      .catch(function () { });
+  }
+
+  btnWake.onclick = function () { publish('on', '开机'); };
+  btnStart.onclick = function () { publish('start', '启动服务器'); };
+  btnStatus.onclick = function () { publish('status', '查询状态'); };
+
+  setDot('');
+  poll();
+  setInterval(poll, 12000);
+})();
+</script>
+</body>
+</html>
